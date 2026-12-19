@@ -19,7 +19,7 @@ workflows:
       script: |
         set -euo pipefail
 
-        EXPECTED_REVISION="v26.11.28.01"
+        EXPECTED_REVISION="v26.12.19.01"
         BUILD_INFO="$CM_BUILD_DIR/InSync/BuildInfo.swift"
 
         echo "Expected app revision: $EXPECTED_REVISION"
@@ -43,7 +43,7 @@ workflows:
         ICON_MANIFEST="$CM_BUILD_DIR/InSync/Assets.xcassets/AppIcon.appiconset/Contents.json"
         PRIVACY_MANIFEST="$CM_BUILD_DIR/InSync/PrivacyInfo.xcprivacy"
 
-        if [ "$(grep -Fc 'CURRENT_PROJECT_VERSION = 34;' "$PROJECT_FILE")" -ne 2 ]; then
+        if [ "$(grep -Fc 'CURRENT_PROJECT_VERSION = 35;' "$PROJECT_FILE")" -ne 2 ]; then
           echo "Source build-number verification failed."
           grep -n 'CURRENT_PROJECT_VERSION' "$PROJECT_FILE" || true
           exit 1
@@ -311,6 +311,12 @@ workflows:
         fi
 
         INFO_PLIST="$APP_PATH/Info.plist"
+
+        EXPORTED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST")"
+        if [ "$EXPORTED_VERSION" != "1.1" ]; then
+          echo "Expected App Store version 1.1, got $EXPORTED_VERSION."
+          exit 1
+        fi
 
         EXPORTED_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO_PLIST")"
         if [ "$EXPORTED_BUILD" != "$INSYNC_UPLOAD_BUILD" ]; then

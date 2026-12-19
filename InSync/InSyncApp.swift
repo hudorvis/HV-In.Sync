@@ -4,7 +4,7 @@ import SwiftUI
 struct InSyncApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            InSyncAccessView()
                 .preferredColorScheme(.dark)
         }
     }
