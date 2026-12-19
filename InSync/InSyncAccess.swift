@@ -6,8 +6,8 @@ final class InSyncAccess: ObservableObject {
     private static let firstFreeBuild = 35
     private static let trialDuration: TimeInterval = 14 * 24 * 60 * 60
 
-    static let trialID = "au.h-v.in.sync.trial14"
-    static let unlockID = "au.h-v.in.sync.fullunlock"
+    static let trialID = "au.h-v.in.sync.trial"
+    static let unlockID = "au.h-v.in.sync.full"
 
     enum Status: Equatable {
         case checking
