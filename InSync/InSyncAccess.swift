@@ -262,6 +262,6 @@ struct InSyncAccessView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
         }
-        .background(.black.ignoresSafeArea())
+        .background { Color.black.ignoresSafeArea() }
     }
 }
