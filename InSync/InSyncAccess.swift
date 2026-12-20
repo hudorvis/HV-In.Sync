@@ -27,10 +27,7 @@ final class InSyncAccess: ObservableObject {
     private var refreshGeneration = 0
     private var latestObservedDate = Date.distantPast
 
-    func run() async {
-        async let store: Void = loadProducts()
-        await refresh()
-        await store
+    func observeTransactions() async {
         for await result in Transaction.updates {
             guard case .verified(let transaction) = result,
                   transaction.productID == Self.trialID || transaction.productID == Self.unlockID
@@ -64,9 +61,16 @@ final class InSyncAccess: ObservableObject {
         let newStatus: Status
         if hasUnlock {
             newStatus = .unlocked
-        } else if let activation = try? await AppTransaction.shared,
-                  case .verified(let appTransaction) = activation {
-            if appTransaction.environment == .production,
+        } else {
+            let activation = try? await AppTransaction.shared
+            let appTransaction: AppTransaction?
+            if case .verified(let verified) = activation {
+                appTransaction = verified
+            } else {
+                appTransaction = nil
+            }
+
+            if let appTransaction, appTransaction.environment == .production,
                let build = Int(appTransaction.originalAppVersion),
                build > 0, build < Self.firstFreeBuild {
                 newStatus = .unlocked
@@ -74,13 +78,8 @@ final class InSyncAccess: ObservableObject {
                 let end = trialStart.addingTimeInterval(Self.trialDuration)
                 newStatus = observedNow < end ? .trial(until: end) : .expired
             } else {
-                newStatus = .ready
+                newStatus = appTransaction == nil ? .unavailable : .ready
             }
-        } else if let trialStart {
-            let end = trialStart.addingTimeInterval(Self.trialDuration)
-            newStatus = observedNow < end ? .trial(until: end) : .unavailable
-        } else {
-            newStatus = .unavailable
         }
 
         guard generation == refreshGeneration, !Task.isCancelled else { return }
@@ -116,6 +115,27 @@ final class InSyncAccess: ObservableObject {
         } catch {
             message = "The App Store is unavailable. Please try again."
         }
+    }
+
+    func retryStore() async {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+
+        await refresh()
+        await loadProducts()
+        if unlockProduct == nil, message == nil, status == .expired || status == .ready {
+            message = "The full purchase is currently unavailable. Please try again."
+        }
+    }
+
+    func purchaseFullAccess() async {
+        guard let unlockProduct else {
+            await retryStore()
+            return
+        }
+        await purchase(unlockProduct)
     }
 
     func purchase(_ product: Product) async {
@@ -199,7 +219,9 @@ struct InSyncAccessView: View {
                 purchaseScreen
             }
         }
-        .task { await access.run() }
+        .task { await access.observeTransactions() }
+        .task { await access.refresh() }
+        .task { await access.loadProducts() }
         .task(id: access.status) { await access.monitorExpiration(access.status) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, access.status != .checking {
@@ -235,22 +257,18 @@ struct InSyncAccessView: View {
                             .tint(.yellow)
                             .foregroundStyle(.black)
                     }
-                    Button("Unlock In.Sync · \(unlock.displayPrice)") {
-                        Task { await access.purchase(unlock) }
-                    }
-                    .buttonStyle(.bordered)
                 }
 
-                Button("Restore Purchases") { Task { await access.restore() } }
-                if access.unlockProduct == nil || access.status == .unavailable ||
-                    (access.status == .ready && access.trialProduct == nil) {
-                    Button("Retry App Store") {
-                        Task {
-                            await access.refresh()
-                            await access.loadProducts()
-                        }
-                    }
+                if access.status == .expired || (access.status == .ready && access.unlockProduct != nil) {
+                    Button("Purchase App") { Task { await access.purchaseFullAccess() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.yellow)
+                        .foregroundStyle(.black)
                 }
+                Button("Restore Purchase") { Task { await access.restore() } }
+                    .buttonStyle(.bordered)
+                Button("Retry App Store") { Task { await access.retryStore() } }
+                    .buttonStyle(.bordered)
                 if access.busy { ProgressView() }
                 if let message = access.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
