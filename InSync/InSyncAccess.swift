@@ -23,6 +23,7 @@ final class InSyncAccess: ObservableObject {
     @Published private(set) var unlockProduct: Product?
     @Published private(set) var busy = false
     @Published private(set) var message: String?
+    @Published private(set) var catalogMessage: String?
 
     private var refreshGeneration = 0
     private var latestObservedDate = Date.distantPast
@@ -110,10 +111,17 @@ final class InSyncAccess: ObservableObject {
     func loadProducts() async {
         do {
             let products = try await Product.products(for: [Self.trialID, Self.unlockID])
-            trialProduct = products.first { $0.id == Self.trialID && $0.type == .nonConsumable }
+            trialProduct = products.first { $0.id == Self.trialID && $0.type == .nonConsumable && $0.price == .zero }
             unlockProduct = products.first { $0.id == Self.unlockID && $0.type == .nonConsumable }
+            if unlockProduct == nil {
+                catalogMessage = "The App Store hasn’t provided the full purchase or its price. Tap Retry App Store to check again."
+            } else if trialProduct == nil {
+                catalogMessage = "The free trial is currently unavailable from the App Store. You can still purchase or restore full access."
+            } else {
+                catalogMessage = nil
+            }
         } catch {
-            message = "The App Store is unavailable. Please try again."
+            catalogMessage = "The App Store couldn’t load purchase information. Tap Retry App Store to try again."
         }
     }
 
@@ -125,13 +133,10 @@ final class InSyncAccess: ObservableObject {
 
         await refresh()
         await loadProducts()
-        if unlockProduct == nil, message == nil, status == .expired || status == .ready {
-            message = "The full purchase is currently unavailable. Please try again."
-        }
     }
 
     func purchaseFullAccess() async {
-        guard let unlockProduct else {
+        guard status == .ready || status == .expired, let unlockProduct else {
             await retryStore()
             return
         }
@@ -176,12 +181,22 @@ final class InSyncAccess: ObservableObject {
         defer { busy = false }
         do {
             try await AppStore.sync()
+            await refresh()
             if status == .unavailable {
                 _ = try? await AppTransaction.refresh()
+                await refresh()
             }
-            await refresh()
+            switch status {
+            case .ready:
+                message = "No previous In.Sync purchase or trial was found for this App Store account."
+            case .expired:
+                message = "Your trial was restored and has already ended."
+            case .unavailable:
+                message = "In.Sync access couldn’t be verified. Check your App Store connection and try again."
+            default:
+                break
+            }
             await loadProducts()
-            if status == .ready { message = "No previous In.Sync purchase or trial was found." }
         } catch {
             message = "The App Store could not restore purchases. Please try again."
         }
@@ -259,19 +274,25 @@ struct InSyncAccessView: View {
                     }
                 }
 
-                if access.status == .expired || (access.status == .ready && access.unlockProduct != nil) {
-                    Button("Purchase App") { Task { await access.purchaseFullAccess() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.yellow)
-                        .foregroundStyle(.black)
-                }
+                Button("Purchase App") { Task { await access.purchaseFullAccess() } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.yellow)
+                    .foregroundStyle(.black)
                 Button("Restore Purchase") { Task { await access.restore() } }
                     .buttonStyle(.bordered)
                 Button("Retry App Store") { Task { await access.retryStore() } }
                     .buttonStyle(.bordered)
                 if access.busy { ProgressView() }
+                if let catalogMessage = access.catalogMessage,
+                   access.unlockProduct == nil || access.status == .ready {
+                    Text(catalogMessage).font(.footnote).foregroundStyle(.secondary)
+                }
                 if let message = access.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+                if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+                   let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String {
+                    Text("Version \(version) · Build \(build)").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .multilineTextAlignment(.center)
